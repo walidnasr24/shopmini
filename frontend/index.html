@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ShopMini – microservices demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { margin-bottom: .2rem; }
+    .sub { color: #666; margin-top: 0; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+    .card { border: 1px solid #ddd; border-radius: 8px; padding: 1rem; }
+    input, button { padding: .45rem; margin: .2rem 0; font-size: 1rem; }
+    input { width: 100%; box-sizing: border-box; }
+    button { cursor: pointer; background: #1f6feb; color: #fff; border: 0; border-radius: 5px; padding: .5rem 1rem; }
+    table { width: 100%; border-collapse: collapse; margin-top: .5rem; font-size: .9rem; }
+    th, td { border-bottom: 1px solid #eee; padding: .3rem; text-align: left; }
+    .msg { min-height: 1.2rem; font-size: .9rem; }
+    .err { color: #c62828; } .ok { color: #2e7d32; }
+    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <h1>ShopMini</h1>
+  <p class="sub">Frontend (Nginx) → users-service &amp; orders-service (FastAPI) → PostgreSQL</p>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Users</h2>
+      <input id="name" placeholder="Name">
+      <input id="email" placeholder="Email">
+      <button onclick="createUser()">Create user</button>
+      <div id="userMsg" class="msg"></div>
+      <table><thead><tr><th>ID</th><th>Name</th><th>Email</th></tr></thead><tbody id="users"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h2>Orders</h2>
+      <input id="userId" type="number" placeholder="User ID">
+      <input id="product" placeholder="Product">
+      <input id="quantity" type="number" value="1" min="1" placeholder="Quantity">
+      <button onclick="createOrder()">Create order</button>
+      <div id="orderMsg" class="msg"></div>
+      <table><thead><tr><th>ID</th><th>User</th><th>Product</th><th>Qty</th></tr></thead><tbody id="orders"></tbody></table>
+    </div>
+  </div>
+
+<script>
+  const $ = id => document.getElementById(id);
+
+  function show(el, text, ok) { el.textContent = text; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
+
+  function cell(text) { const td = document.createElement('td'); td.textContent = text; return td; }
+
+  async function api(path, options = {}) {
+    const res = await fetch('/api' + path, { headers: { 'Content-Type': 'application/json' }, ...options });
+    const body = res.status === 204 ? null : await res.json().catch(() => null);
+    if (!res.ok) throw new Error(body && body.detail ? JSON.stringify(body.detail) : res.statusText);
+    return body;
+  }
+
+  async function loadUsers() {
+    const users = await api('/users');
+    const tbody = $('users'); tbody.innerHTML = '';
+    users.forEach(u => { const tr = document.createElement('tr'); tr.append(cell(u.id), cell(u.name), cell(u.email)); tbody.append(tr); });
+  }
+
+  async function loadOrders() {
+    const orders = await api('/orders');
+    const tbody = $('orders'); tbody.innerHTML = '';
+    orders.forEach(o => { const tr = document.createElement('tr'); tr.append(cell(o.id), cell(o.user_id), cell(o.product), cell(o.quantity)); tbody.append(tr); });
+  }
+
+  async function createUser() {
+    try {
+      const u = await api('/users', { method: 'POST', body: JSON.stringify({ name: $('name').value, email: $('email').value }) });
+      show($('userMsg'), 'User #' + u.id + ' created', true);
+      $('name').value = ''; $('email').value = '';
+      loadUsers();
+    } catch (e) { show($('userMsg'), e.message, false); }
+  }
+
+  async function createOrder() {
+    try {
+      const o = await api('/orders', { method: 'POST', body: JSON.stringify({
+        user_id: Number($('userId').value), product: $('product').value, quantity: Number($('quantity').value) }) });
+      show($('orderMsg'), 'Order #' + o.id + ' created', true);
+      $('product').value = '';
+      loadOrders();
+    } catch (e) { show($('orderMsg'), e.message, false); }
+  }
+
+  loadUsers().catch(e => show($('userMsg'), e.message, false));
+  loadOrders().catch(e => show($('orderMsg'), e.message, false));
+</script>
+</body>
+</html>

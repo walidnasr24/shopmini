@@ -1,0 +1,133 @@
+name: shopmini
+
+services:
+  # ---------- Application ----------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      USERS_DB_PASSWORD: ${USERS_DB_PASSWORD}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]          # no published port: the DB is never reachable from outside
+    mem_limit: 256m
+    restart: unless-stopped
+
+  users-service:
+    build: ./users-service
+    image: shopmini/users-service:latest
+    environment:
+      DATABASE_URL: postgresql://users_svc:${USERS_DB_PASSWORD}@postgres:5432/users_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [backend, monitoring]
+    mem_limit: 192m
+    restart: unless-stopped
+
+  orders-service:
+    build: ./orders-service
+    image: shopmini/orders-service:latest
+    environment:
+      DATABASE_URL: postgresql://orders_svc:${ORDERS_DB_PASSWORD}@postgres:5432/orders_db
+      USERS_SERVICE_URL: http://users-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      users-service:
+        condition: service_healthy
+    networks: [backend, monitoring]
+    mem_limit: 192m
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: shopmini/frontend:latest
+    ports:
+      - "8080:80"                  # the only public entry point of the application
+    depends_on:
+      users-service:
+        condition: service_healthy
+      orders-service:
+        condition: service_healthy
+    networks: [backend]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  # ---------- Monitoring ----------
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"    # localhost only: reach it through an SSH tunnel
+    networks: [monitoring]
+    mem_limit: 384m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"              # open in the Security Group to YOUR IP only
+    depends_on: [prometheus]
+    networks: [monitoring]
+    mem_limit: 256m
+    restart: unless-stopped
+
+  node-exporter:                 # host metrics: CPU, RAM, disk, network of the VM
+    image: prom/node-exporter:v1.8.2
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks: [monitoring]
+    mem_limit: 64m
+    restart: unless-stopped
+
+  cadvisor:                      # per-container metrics: CPU, RAM, network
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    networks: [monitoring]
+    mem_limit: 192m
+    restart: unless-stopped
+
+networks:
+  backend:
+  monitoring:
+
+volumes:
+  pgdata:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,20 @@
+# Local Jenkins for the ShopMini pipeline.
+# Start:  cd jenkins && docker compose up -d --build   ->  http://localhost:8081
+name: jenkins
+
+services:
+  jenkins:
+    build: .
+    image: shopmini/jenkins:lts
+    # root is needed to use the Docker socket on Docker Desktop.
+    # Fine for a local lab; in production use a dedicated agent instead.
+    user: root
+    ports:
+      - "8081:8080"
+    volumes:
+      - jenkins_home:/var/jenkins_home                 # jobs, plugins, credentials survive restarts
+      - /var/run/docker.sock:/var/run/docker.sock      # Jenkins drives the host's Docker engine
+    restart: unless-stopped
+
+volumes:
+  jenkins_home:
